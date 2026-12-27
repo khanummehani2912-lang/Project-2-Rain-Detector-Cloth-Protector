@@ -1,0 +1,45 @@
+rom machine import Pin
+from time import sleep
+
+# ---------------- Pins ----------------
+# LDR sensor (DO pin) -> GPIO34
+# Buzzer module (I/O) -> GPIO25
+# Laser (S pin)       -> GPIO26
+ldr = Pin(34, Pin.IN)
+buzzer = Pin(25, Pin.OUT)
+laser = Pin(26, Pin.OUT)
+
+# Your buzzer module turns ON with 0 and OFF with 1
+# (if it works the opposite way, swap these two numbers)
+BUZZER_ON = 0
+BUZZER_OFF = 1
+
+# ---------------- Start ----------------
+buzzer.value(BUZZER_OFF)   # buzzer silent at start
+laser.value(1)             # laser ON
+sleep(1)                   # let laser and LDR settle
+print("LDR Security Alarm Started")
+print("Laser ON")
+
+# ---------------- Main loop ----------------
+try:
+    while True:
+        light = ldr.value()
+        print("LDR Value:", light)
+
+        if light == 0:
+            # Laser light falling on LDR
+            buzzer.value(BUZZER_OFF)
+            print("LIGHT ON -> BUZZER OFF")
+        else:
+            # Laser beam blocked
+            buzzer.value(BUZZER_ON)
+            print("LIGHT BLOCKED -> BUZZER ON")
+
+        sleep(0.1)
+
+except KeyboardInterrupt:
+    # Runs when you press Stop in Thonny
+    buzzer.value(BUZZER_OFF)
+    laser.value(0)
+    print("Alarm stopped")
