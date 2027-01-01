@@ -1,45 +1,56 @@
-rom machine import Pin
+from machine import Pin, ADC, PWM
 from time import sleep
 
-# ---------------- Pins ----------------
-# LDR sensor (DO pin) -> GPIO34
-# Buzzer module (I/O) -> GPIO25
-# Laser (S pin)       -> GPIO26
-ldr = Pin(34, Pin.IN)
-buzzer = Pin(25, Pin.OUT)
-laser = Pin(26, Pin.OUT)
+# LDR analog sensor
+ldr = ADC(Pin(34))
+ldr.atten(ADC.ATTN_11DB)
+ldr.width(ADC.WIDTH_12BIT)
 
-# Your buzzer module turns ON with 0 and OFF with 1
-# (if it works the opposite way, swap these two numbers)
-BUZZER_ON = 0
-BUZZER_OFF = 1
+# Single servo motor
+servo = PWM(Pin(18), freq=50)
 
-# ---------------- Start ----------------
-buzzer.value(BUZZER_OFF)   # buzzer silent at start
-laser.value(1)             # laser ON
-sleep(1)                   # let laser and LDR settle
-print("LDR Security Alarm Started")
-print("Laser ON")
+# Light threshold
+THRESHOLD = 1500
 
-# ---------------- Main loop ----------------
-try:
-    while True:
-        light = ldr.value()
-        print("LDR Value:", light)
+# Set servo angle
+def set_servo(angle):
 
-        if light == 0:
-            # Laser light falling on LDR
-            buzzer.value(BUZZER_OFF)
-            print("LIGHT ON -> BUZZER OFF")
-        else:
-            # Laser beam blocked
-            buzzer.value(BUZZER_ON)
-            print("LIGHT BLOCKED -> BUZZER ON")
+    min_duty = 1638
+    max_duty = 8191
 
-        sleep(0.1)
+    duty = int(
+        min_duty +
+        (angle / 180) * (max_duty - min_duty)
+    )
 
-except KeyboardInterrupt:
-    # Runs when you press Stop in Thonny
-    buzzer.value(BUZZER_OFF)
-    laser.value(0)
-    print("Alarm stopped")
+    servo.duty_u16(duty)
+
+
+print("LDR AND SINGLE SERVO SYSTEM STARTED")
+
+while True:
+
+    # Read light level
+    ldr_value = ldr.read()
+
+    print("LDR Value:", ldr_value)
+
+    if ldr_value < THRESHOLD:
+
+        print("LOW LIGHT DETECTED")
+
+        set_servo(0)
+
+        print("Servo Position: 0 degrees")
+
+    else:
+
+        print("BRIGHT LIGHT DETECTED")
+
+        set_servo(90)
+
+        print("Servo Position: 90 degrees")
+
+    print("--------------------------")
+
+    sleep(0.5)
