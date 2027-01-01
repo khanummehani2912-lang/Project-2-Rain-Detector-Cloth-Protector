@@ -1,152 +1,95 @@
-from machine import Pin, PWM, I2C
-import time
+from machine import Pin, PWM
+from time import sleep, sleep_ms
 
-TOTAL_SLOTS = 5
-ACTIVE_LEVEL = 0
-CROSSING_TIMEOUT = 10000
-OPEN_ANGLE = 90
-CLOSED_ANGLE = 0
-LCD_ADDRESS = None  # Or set to 0x27 / 0x3F
+# IR sensors (active LOW)
+ir_entry = Pin(18, Pin.IN, Pin.PULL_UP)
+ir_exit = Pin(19, Pin.IN, Pin.PULL_UP)
 
-ir1 = Pin(18, Pin.IN)
-ir2 = Pin(19, Pin.IN)
-servo = PWM(Pin(23), freq=50)
-i2c = I2C(0, sda=Pin(21), scl=Pin(22), freq=100000)
+# Servo motor
+servo_pin = Pin(23)
+servo = PWM(servo_pin, freq=50)
 
-# Basic 16x2 PCF8574 LCD driver
-class LCD:
-    def __init__(self, bus, addr):
-        self.bus = bus
-        self.addr = addr
-        self.bl = 0x08
-        time.sleep_ms(50)
-        self.nibble(0x30, 0)
-        time.sleep_ms(5)
-        self.nibble(0x30, 0)
-        time.sleep_us(150)
-        self.nibble(0x30, 0)
-        self.nibble(0x20, 0)
-        for cmd in (0x28, 0x0C, 0x06, 0x01):
-            self.send(cmd, 0)
-        time.sleep_ms(2)
+# Five parking indicator LEDs
+leds = [
+    Pin(25, Pin.OUT),
+    Pin(26, Pin.OUT),
+    Pin(27, Pin.OUT),
+    Pin(32, Pin.OUT),
+    Pin(33, Pin.OUT)
+]
 
-    def nibble(self, data, rs):
-        v = (data & 0xF0) | self.bl | rs
-        self.bus.writeto(self.addr, bytes([v | 0x04]))
-        time.sleep_us(1)
-        self.bus.writeto(self.addr, bytes([v]))
-        time.sleep_us(50)
-
-    def send(self, data, rs):
-        self.nibble(data & 0xF0, rs)
-        self.nibble((data << 4) & 0xF0, rs)
-
-    def line(self, row, text):
-        self.send(0x80 if row == 0 else 0xC0, 0)
-        for ch in text[:16].ljust(16):
-            self.send(ord(ch), 1)
-
-addresses = i2c.scan()
-print('I2C Devices:', addresses)
-if LCD_ADDRESS is None:
-    LCD_ADDRESS = next((a for a in addresses
-                        if 0x20 <= a <= 0x27 or 0x38 <= a <= 0x3F), None)
-if LCD_ADDRESS is None:
-    raise RuntimeError('LCD not detected; check I2C wiring')
-lcd = LCD(i2c, LCD_ADDRESS)
-
-# Servo pulse: 1 to 2 ms at 50 Hz; adjust for your model
-
-def servo_angle(angle):
-    us = 1000 + (angle / 180) * 1000
-    servo.duty_u16(int(us * 65535 / 20000))
-
-
-def open_gate():
-    servo_angle(OPEN_ANGLE)
-
-
-def close_gate():
-    servo_angle(CLOSED_ANGLE)
-
+# Parking capacity and initial count
+max_slots = 5
 occupied = 0
 
-def display(status=None):
-    if status:
-        lcd.line(0, status)
-        lcd.line(1, 'Free: %d/%d' % (TOTAL_SLOTS - occupied, TOTAL_SLOTS))
+
+def move_gate(angle):
+    # Duty values for approximately 0 to 180 degrees
+    duty = int((angle / 180) * 102 + 26)
+    servo.duty(duty)
+    sleep_ms(600)
+    servo.duty(0)
+
+
+def update_leds():
+    for i in range(max_slots):
+        leds[i].value(1 if i < occupied else 0)
+
+    available = max_slots - occupied
+
+    if occupied == max_slots:
+        print("PARKING FULL | Occupied: 5 | Available: 0")
     else:
-        lcd.line(0, 'Available: %d' % (TOTAL_SLOTS - occupied))
-        lcd.line(1, 'Occupied: %d' % occupied)
+        print("Occupied:", occupied, "| Available:", available)
 
 
-def detected(pin):
-    return pin.value() == ACTIVE_LEVEL
-
-# Wait for a stable sensor state for 40 ms
-
-def stable(pin):
-    if not detected(pin):
-        return False
-    time.sleep_ms(40)
-    return detected(pin)
+def open_and_close_gate():
+    move_gate(90)       # Open gate
+    sleep(2)            # Keep gate open for 2 seconds
+    move_gate(0)        # Close gate
 
 
-def crossing(entry):
-    global occupied
-    first, second = (ir1, ir2) if entry else (ir2, ir1)
-    if entry and occupied >= TOTAL_SLOTS:
-        display('PARKING FULL')
-        print('PARKING FULL')
-        return
-    if not entry and occupied <= 0:
-        display('PARKING EMPTY')
-        print('PARKING EMPTY')
-        return
-    display('CAR ENTERING' if entry else 'CAR EXITING')
-    open_gate()
-    start = time.ticks_ms()
-    crossed = False
-    clear_since = None
-    while time.ticks_diff(time.ticks_ms(), start) < CROSSING_TIMEOUT:
-        if not crossed and stable(second):
-            crossed = True
-        if crossed and not detected(first) and not detected(second):
-            if clear_since is None:
-                clear_since = time.ticks_ms()
-            elif time.ticks_diff(time.ticks_ms(), clear_since) >= 150:
-                break
-        else:
-            clear_since = None
-        time.sleep_ms(20)
-    else:
-        close_gate()
-        display('ENTRY TIMEOUT' if entry else 'EXIT TIMEOUT')
-        print('Crossing timeout; count unchanged')
-        time.sleep_ms(1000)
-        return
-    occupied += 1 if entry else -1
-    close_gate()
-    print('Occupied:', occupied, 'Available:', TOTAL_SLOTS - occupied)
+# Start with the gate closed and all LEDs updated
+move_gate(0)
+update_leds()
 
-close_gate()
-display()
-print('SMART PARKING SYSTEM READY')
-armed = True
-try:
-    while True:
-        if not detected(ir1) and not detected(ir2):
-            armed = True
-            display()
-        elif armed:
-            if stable(ir1):
-                armed = False
-                crossing(True)
-            elif stable(ir2):
-                armed = False
-                crossing(False)
-        time.sleep_ms(100)
-finally:
-    close_gate()
-    time.sleep_ms(500)
-    servo.deinit()
+print("SMART PARKING SYSTEM STARTED")
+
+while True:
+
+    # ENTRY DETECTION
+    if ir_entry.value() == 0:
+        sleep_ms(100)   # Basic debounce
+        if ir_entry.value() == 0:
+
+            if occupied < max_slots:
+                occupied += 1
+                update_leds()
+                open_and_close_gate()
+            else:
+                print("PARKING FULL - GATE NOT OPENED")
+                sleep(1.5)
+
+            # Wait until the entry sensor is released
+            while ir_entry.value() == 0:
+                sleep_ms(50)
+
+            sleep_ms(500)
+
+    # EXIT DETECTION
+    if ir_exit.value() == 0:
+        sleep_ms(100)   # Basic debounce
+        if ir_exit.value() == 0:
+
+            if occupied > 0:
+                occupied -= 1
+                update_leds()
+                open_and_close_gate()
+
+            # Wait until the exit sensor is released
+            while ir_exit.value() == 0:
+                sleep_ms(50)
+
+            sleep_ms(500)
+
+    sleep_ms(50)
